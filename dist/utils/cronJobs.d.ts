@@ -74,5 +74,10 @@ export declare const runBookingActionReminders: () => void;
  * Payments Paystack reports as abandoned or failed are left alone.
  */
 export declare const runPendingPaymentReconciliation: () => void;
+/**
+ * Email marketing queue: starts scheduled campaigns that are due and keeps
+ * sending campaigns in progress. Every minute.
+ */
+export declare const runEmailCampaignQueue: () => void;
 export declare const startCronJobs: () => void;
 //# sourceMappingURL=cronJobs.d.ts.map

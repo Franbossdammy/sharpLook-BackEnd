@@ -134,6 +134,7 @@ class App {
     const appConfigRoutes = require('./routes/appConfig.routes').default;
     const couponRoutes = require('./routes/coupon.routes').default;
     const promoRoutes = require('./routes/promo.routes').default;
+    const emailCampaignRoutesModule = require('./routes/emailCampaign.routes');
     const { auditMiddleware } = require('./middlewares/auditLog');
 
     // ✅ Import message routes
@@ -180,6 +181,10 @@ class App {
 
     // Promo campaign routes
     this.app.use(`/api/${config.apiVersion}/promo`, auditMiddleware('promo'), promoRoutes);
+
+    // Email marketing (admin) + public unsubscribe page
+    this.app.use(`/api/${config.apiVersion}/email-campaigns`, auditMiddleware('email-campaign'), emailCampaignRoutesModule.default);
+    this.app.use(`/api/${config.apiVersion}/email`, emailCampaignRoutesModule.publicEmailRouter);
 
     // ✅ Start cron jobs after routes are initialized
     startCronJobs();

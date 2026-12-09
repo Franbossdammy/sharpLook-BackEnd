@@ -53,6 +53,8 @@ export interface IUser extends Document {
   withdrawalPin?: string;
   withdrawalPinAttempts?: number;
   withdrawalPinLockedUntil?: Date;
+  emailMarketingOptOut?: boolean;
+  emailMarketingOptOutAt?: Date;
   hasWithdrawalPin?: boolean; // ✅ Add this computed field
 
   hearAboutUs: string;
@@ -294,6 +296,13 @@ const userSchema = new Schema<IUser>(
       type: Date,
       select: false,
     },
+    // Set when the user clicks "Unsubscribe" in a marketing email.
+    // Marketing campaigns always skip these users.
+    emailMarketingOptOut: {
+      type: Boolean,
+      default: false,
+    },
+    emailMarketingOptOutAt: Date,
     hearAboutUs: {
       type: String,
       enum: [
