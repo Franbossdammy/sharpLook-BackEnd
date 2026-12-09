@@ -92,5 +92,19 @@ const config = {
         supportEmail: process.env.SUPPORT_EMAIL || 'support@lookreal.beauty',
     },
 };
+// Refuse to start on a real server without proper login secrets. Falling back
+// to the defaults above (which are in public code) would let anyone forge a
+// login token. Local development keeps the defaults for convenience.
+if (!config.isLocalDev) {
+    const missing = [
+        ['JWT_SECRET', process.env.JWT_SECRET],
+        ['JWT_REFRESH_SECRET', process.env.JWT_REFRESH_SECRET],
+    ]
+        .filter(([, value]) => !value || value.trim().length < 16)
+        .map(([name]) => name);
+    if (missing.length) {
+        throw new Error(`Refusing to start: ${missing.join(', ')} must be set (at least 16 characters) on this server.`);
+    }
+}
 exports.default = config;
 //# sourceMappingURL=index.js.map

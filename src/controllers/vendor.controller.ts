@@ -106,7 +106,7 @@ class VendorController {
 
       console.log('📤 Upload request received');
       console.log('📁 req.file:', req.file);
-      console.log('📋 req.body:', req.body);
+      console.log('📋 documentType:', documentType);
 
       // ✅ Validate file exists
       if (!req.file) {

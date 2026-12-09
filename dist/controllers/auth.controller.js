@@ -15,8 +15,6 @@ class AuthController {
          * POST /api/v1/auth/register
          */
         this.register = (0, error_1.asyncHandler)(async (req, res, _next) => {
-            console.log('📥 Registration request body:', JSON.stringify(req.body, null, 2));
-            console.log('📍 Location data:', req.body.location);
             const { user, tokens } = await auth_service_1.default.register(req.body);
             // Remove sensitive data
             const userResponse = user.toObject();
@@ -40,10 +38,7 @@ class AuthController {
             console.log('📥 LOGIN REQUEST RECEIVED');
             console.log('═══════════════════════════════════════');
             console.log('📧 Email:', email);
-            console.log('🔍 Request Body:', JSON.stringify(req.body, null, 2));
             console.log('📱 FCM Token in body?:', 'fcmToken' in req.body ? 'YES' : 'NO');
-            console.log('📱 FCM Token value:', fcmToken);
-            console.log('📱 FCM Token type:', typeof fcmToken);
             console.log('📱 Device Type:', deviceType);
             console.log('📱 Device Name:', deviceName);
             console.log('═══════════════════════════════════════');

@@ -11,6 +11,7 @@ import { generateRandomString } from '../utils/helpers';
 import axios from 'axios';
 import crypto from 'crypto';
 import logger from '../utils/logger';
+import { closeWithdrawalWithRefund } from '../utils/walletSafety';
 import notificationHelper from '../utils/notificationHelper';
 import mongoose from 'mongoose';
 import orderService, { PreparedOrderData } from './order.service';
@@ -146,7 +147,8 @@ public async handlePaystackWebhook(event: any): Promise<void> {
   const { event: eventType, data } = event;
 
   console.log('📩 Paystack webhook received:', eventType);
-  console.log('📦 Webhook data:', JSON.stringify(data, null, 2));
+  // Summary only — the full payload has card authorization codes.
+  console.log('📦 Webhook summary:', { event: eventType, reference: data?.reference, status: data?.status, amount: data?.amount });
 
   if (eventType === 'charge.success') {
     console.log('✅ Routing to handleSuccessfulPayment');
@@ -418,20 +420,32 @@ private async handleSuccessfulPayment(data: any): Promise<void> {
       throw new BadRequestError('Booking must be completed before releasing payment');
     }
 
-    // Update payment
-    payment.status = PaymentStatus.RELEASED;
-    payment.escrowStatus = 'released';
-    payment.releasedAt = new Date();
-    payment.vendorPaidAt = new Date();
-    await payment.save();
+    // Claim the release atomically so two calls can't both credit the vendor
+    const claimed = await Payment.findOneAndUpdate(
+      { _id: payment._id, escrowStatus: { $ne: 'released' } },
+      {
+        $set: {
+          status: PaymentStatus.RELEASED,
+          escrowStatus: 'released',
+          releasedAt: new Date(),
+          vendorPaidAt: new Date(),
+        },
+      },
+      { new: true }
+    );
+    if (!claimed) {
+      throw new BadRequestError('Payment already released');
+    }
 
     // Credit vendor wallet
-    const vendor = await User.findById(booking.vendor);
+    const amountToCredit = payment.vendorAmount || 0;
+    const vendor = await User.findOneAndUpdate(
+      { _id: booking.vendor },
+      { $inc: { walletBalance: amountToCredit } },
+      { new: true }
+    );
     if (vendor) {
-      const previousBalance = vendor.walletBalance || 0;
-      const amountToCredit = payment.vendorAmount || 0;
-      vendor.walletBalance = previousBalance + amountToCredit;
-      await vendor.save();
+      const previousBalance = (vendor.walletBalance || 0) - amountToCredit;
 
       // ✅ CREATE TRANSACTION FOR VENDOR EARNING
       await Transaction.create({
@@ -1257,17 +1271,15 @@ private async handleSuccessfulPayment(data: any): Promise<void> {
     const withdrawal = await Withdrawal.findOne({ reference });
     
     if (withdrawal) {
-      withdrawal.status = 'failed';
-      withdrawal.failedAt = new Date();
-      withdrawal.failureReason = 'Transfer failed';
-      withdrawal.paystackTransferCode = transfer_code;
-      await withdrawal.save();
-      
-      // Refund to wallet
-      const user = await User.findById(withdrawal.user);
-      if (user) {
-        user.walletBalance = (user.walletBalance || 0) + withdrawal.amount;
-        await user.save();
+      // Mark failed + refund exactly once (webhook retries / already refunded)
+      const closed = await closeWithdrawalWithRefund(withdrawal._id.toString(), 'failed', {
+        failedAt: new Date(),
+        failureReason: 'Transfer failed',
+        paystackTransferCode: transfer_code,
+      });
+      if (!closed) {
+        logger.info(`Transfer failed for ${reference} but withdrawal already closed; no refund`);
+        return;
       }
 
       // ✅ Notify user about failed withdrawal

@@ -7,6 +7,12 @@ import { NotFoundError, BadRequestError } from '../utils/errors';
 import { generateRandomString, parsePaginationParams } from '../utils/helpers';
 import { TransactionType, PaymentStatus } from '../types';
 import logger from '../utils/logger';
+import {
+  checkWithdrawalPin,
+  closeWithdrawalWithRefund,
+  creditWallet,
+  debitWalletIfEnough,
+} from '../utils/walletSafety';
 import notificationHelper from '../utils/notificationHelper';
 
 class SharpPayService {
@@ -353,25 +359,13 @@ class SharpPayService {
     }
 
     // Verify withdrawal PIN
-    const bcrypt = require('bcryptjs');
     if (!user.withdrawalPin) {
       const err: any = new BadRequestError('Please set up your withdrawal PIN first');
       err.code = 'PIN_NOT_SET';
       throw err;
     }
 
-    const isPinValid = await bcrypt.compare(data.pin, user.withdrawalPin);
-    if (!isPinValid) {
-      const err: any = new BadRequestError('Invalid withdrawal PIN. Please try again.');
-      err.code = 'PIN_INVALID';
-      throw err;
-    }
-
-    // Check balance
-    const balance = user.walletBalance || 0;
-    if (balance < data.amount) {
-      throw new BadRequestError('Insufficient wallet balance');
-    }
+    await checkWithdrawalPin(user, data.pin);
 
     // Check minimum withdrawal
     if (data.amount < 1000) {
@@ -385,33 +379,41 @@ class SharpPayService {
     const withdrawalFee = 100;
     const netAmount = data.amount - withdrawalFee;
 
-    // Create withdrawal request
-    const withdrawal = await Withdrawal.create({
-      user: userId,
-      amount: data.amount,
-      bankName: data.bankName,
-      bankCode: data.bankCode,
-      accountNumber: data.accountNumber,
-      accountName: data.accountName,
-      reference,
-      withdrawalFee,
-      netAmount,
-      status: 'pending',
-      requestedAt: new Date(),
-    });
+    // Check balance and deduct in one atomic step so two requests sent at the
+    // same moment can't both pass the check.
+    const debit = await debitWalletIfEnough(userId, data.amount);
+    if (!debit) {
+      throw new BadRequestError('Insufficient wallet balance');
+    }
 
-    // Deduct from wallet balance (held until processed)
-    const previousBalance = user.walletBalance || 0;
-    user.walletBalance = balance - data.amount;
-    await user.save();
+    // Create withdrawal request (money is held until processed)
+    let withdrawal: IWithdrawal;
+    try {
+      withdrawal = await Withdrawal.create({
+        user: userId,
+        amount: data.amount,
+        bankName: data.bankName,
+        bankCode: data.bankCode,
+        accountNumber: data.accountNumber,
+        accountName: data.accountName,
+        reference,
+        withdrawalFee,
+        netAmount,
+        status: 'pending',
+        requestedAt: new Date(),
+      });
+    } catch (err) {
+      await creditWallet(userId, data.amount);
+      throw err;
+    }
 
     // Create transaction record
     await Transaction.create({
       user: userId,
       type: TransactionType.WITHDRAWAL,
       amount: data.amount,
-      balanceBefore: previousBalance,
-      balanceAfter: user.walletBalance,
+      balanceBefore: debit.before,
+      balanceAfter: debit.after,
       status: PaymentStatus.PENDING,
       reference: `TXN-WTH-${Date.now()}-${generateRandomString(8)}`,
       description: `Withdrawal to ${data.bankName} - ${data.accountNumber}`,
@@ -434,19 +436,18 @@ class SharpPayService {
     withdrawalId: string,
     adminId: string
   ): Promise<IWithdrawal> {
-    const withdrawal = await Withdrawal.findById(withdrawalId);
+    // Claim pending -> processing atomically so a double click can't send
+    // the bank transfer twice.
+    const withdrawal = await Withdrawal.findOneAndUpdate(
+      { _id: withdrawalId, status: 'pending' },
+      { $set: { status: 'processing', processedBy: adminId, processedAt: new Date() } },
+      { new: true }
+    );
     if (!withdrawal) {
-      throw new NotFoundError('Withdrawal not found');
-    }
-
-    if (withdrawal.status !== 'pending') {
+      const exists = await Withdrawal.exists({ _id: withdrawalId });
+      if (!exists) throw new NotFoundError('Withdrawal not found');
       throw new BadRequestError('Only pending withdrawals can be processed');
     }
-
-    withdrawal.status = 'processing';
-    withdrawal.processedBy = adminId as any;
-    withdrawal.processedAt = new Date();
-    await withdrawal.save();
 
     try {
       // Create transfer recipient
@@ -495,25 +496,22 @@ class SharpPayService {
 
       logger.info(`Withdrawal transfer initiated: ${withdrawal.reference}`);
     } catch (error: any) {
-      withdrawal.status = 'failed';
-      withdrawal.failedAt = new Date();
-      withdrawal.failureReason = error.message;
-      await withdrawal.save();
-
-      // Refund to wallet
-      const user = await User.findById(withdrawal.user);
-      if (user) {
-        user.walletBalance = (user.walletBalance || 0) + withdrawal.amount;
-        await user.save();
-
-        // Update transaction
+      // Mark failed + refund exactly once (a later transfer.failed webhook
+      // for the same withdrawal will see it's already closed and skip).
+      const closed = await closeWithdrawalWithRefund(withdrawalId, 'failed', {
+        failedAt: new Date(),
+        failureReason: error.message,
+      });
+      if (closed) {
         await Transaction.updateOne(
           { withdrawal: withdrawal._id },
           { status: PaymentStatus.FAILED }
         );
+        logger.error(`Withdrawal failed: ${withdrawal.reference}`, error);
+        return closed.withdrawal;
       }
-
-      logger.error(`Withdrawal failed: ${withdrawal.reference}`, error);
+      logger.error(`Withdrawal failed (already closed elsewhere): ${withdrawal.reference}`, error);
+      return (await Withdrawal.findById(withdrawalId)) || withdrawal;
     }
 
     return withdrawal;
@@ -536,28 +534,25 @@ class SharpPayService {
       throw new BadRequestError('Only pending withdrawals can be rejected');
     }
 
-    withdrawal.status = 'rejected';
-    withdrawal.rejectedAt = new Date();
-    withdrawal.rejectionReason = reason;
-    withdrawal.processedBy = adminId as any;
-    await withdrawal.save();
-
-    // Refund to wallet
-    const user = await User.findById(withdrawal.user);
-    if (user) {
-      user.walletBalance = (user.walletBalance || 0) + withdrawal.amount;
-      await user.save();
-
-      // Update transaction
-      await Transaction.updateOne(
-        { withdrawal: withdrawal._id },
-        { status: PaymentStatus.REFUNDED }
-      );
+    // Mark rejected + refund exactly once (safe against double clicks)
+    const closed = await closeWithdrawalWithRefund(
+      withdrawalId,
+      'rejected',
+      { rejectedAt: new Date(), rejectionReason: reason, processedBy: adminId },
+      ['pending']
+    );
+    if (!closed) {
+      throw new BadRequestError('Only pending withdrawals can be rejected');
     }
 
-    logger.info(`Withdrawal rejected: ${withdrawal.reference}`);
+    await Transaction.updateOne(
+      { withdrawal: closed.withdrawal._id },
+      { status: PaymentStatus.REFUNDED }
+    );
 
-    return withdrawal;
+    logger.info(`Withdrawal rejected: ${closed.withdrawal.reference}`);
+
+    return closed.withdrawal;
   }
 
   /**

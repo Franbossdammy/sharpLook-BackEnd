@@ -36,6 +36,8 @@ export interface IUser extends Document {
     lastSeen?: Date;
     preferences?: IUserPreferences;
     withdrawalPin?: string;
+    withdrawalPinAttempts?: number;
+    withdrawalPinLockedUntil?: Date;
     hasWithdrawalPin?: boolean;
     hearAboutUs: string;
     referralCode: string;

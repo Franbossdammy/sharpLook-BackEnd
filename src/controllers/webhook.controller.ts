@@ -9,6 +9,7 @@ import Payment from '../models/Payment';
 import Booking from '../models/Booking';
 import User from '../models/User';
 import logger from '../utils/logger';
+import { closeWithdrawalWithRefund } from '../utils/walletSafety';
 import config from '../config';
 import { PaymentStatus } from '../types';
 
@@ -39,7 +40,9 @@ export const handlePaystackWebhook = async (req: Request, res: Response): Promis
 
     const { event, data } = req.body;
     logger.info(`📩 Paystack webhook received: ${event}`);
-    console.log('📩 Webhook data:', JSON.stringify(data, null, 2));
+    // Log a summary only — the full payload has card authorization codes
+    // that can be used to charge the card again.
+    console.log('📩 Webhook summary:', { event: event, reference: data?.reference, status: data?.status, amount: data?.amount });
 
     // 2. Handle different events
     switch (event) {
@@ -511,24 +514,23 @@ async function handleTransferFailed(data: any) {
 
     const userId = withdrawal.user.toString();
 
-    // Refund the amount back to user's wallet
-    const user = await User.findById(userId);
-    if (user) {
-      user.walletBalance = (user.walletBalance || 0) + withdrawal.amount;
-      await user.save();
+    // Mark failed + refund exactly once. Paystack retries webhooks, and the
+    // admin process step may already have refunded this withdrawal.
+    const closed = await closeWithdrawalWithRefund(withdrawal._id.toString(), 'failed', {
+      failedAt: new Date(),
+      failureReason: gateway_response || 'Transfer failed',
+    });
+    if (!closed) {
+      logger.info(`ℹ️ Withdrawal ${reference} already closed (${withdrawal.status}); no refund`);
+      return;
     }
-
-    // Update withdrawal status
-    withdrawal.status = 'failed';
-    withdrawal.failureReason = gateway_response || 'Transfer failed';
-    await withdrawal.save();
 
     // Emit socket event
     socketService.sendToUser(userId, 'withdrawal:failed', {
-      reference: withdrawal.reference,
-      reason: withdrawal.failureReason,
-      refundedAmount: withdrawal.amount,
-      newBalance: user?.walletBalance || 0,
+      reference: closed.withdrawal.reference,
+      reason: closed.withdrawal.failureReason,
+      refundedAmount: closed.withdrawal.amount,
+      newBalance: closed.newBalance || 0,
       message: 'Withdrawal failed - amount refunded to wallet',
       timestamp: new Date().toISOString(),
     });

@@ -1283,12 +1283,26 @@ class BookingService {
         if (![types_1.BookingStatus.ACCEPTED, types_1.BookingStatus.IN_PROGRESS].includes(booking.status)) {
             throw new errors_1.BadRequestError('Only accepted or in-progress bookings can be completed');
         }
-        // Mark as complete
         const clientId = booking.client.toString();
         const vendorId = booking.vendor.toString();
+        const openStatuses = [types_1.BookingStatus.ACCEPTED, types_1.BookingStatus.IN_PROGRESS];
+        // Set this side's flag atomically. Saving the whole document would let a
+        // client and vendor tapping at the same moment overwrite each other.
+        const flagField = role === 'client' ? 'clientMarkedComplete' : 'vendorMarkedComplete';
+        const flagged = await Booking_1.default.findOneAndUpdate({ _id: bookingId, status: { $in: openStatuses } }, { $set: { [flagField]: true } }, { new: true });
+        if (!flagged) {
+            throw new errors_1.BadRequestError('Only accepted or in-progress bookings can be completed');
+        }
+        const safeNotify = async (label, fn) => {
+            try {
+                await fn();
+            }
+            catch (err) {
+                logger_1.default.error(`Booking ${bookingId}: ${label} failed: ${err?.message}`);
+            }
+        };
         if (role === 'client') {
-            booking.clientMarkedComplete = true;
-            await notificationHelper_1.default.notifyPartialCompletion(booking, 'vendor', 'client');
+            await safeNotify('partial completion notice', () => notificationHelper_1.default.notifyPartialCompletion(flagged, 'vendor', 'client'));
             // Real-time: tell vendor to also mark done
             socket_service_1.default.sendToUser(vendorId, 'booking:completion:waiting', {
                 bookingId,
@@ -1297,8 +1311,7 @@ class BookingService {
             });
         }
         else {
-            booking.vendorMarkedComplete = true;
-            await notificationHelper_1.default.notifyPartialCompletion(booking, 'client', 'vendor');
+            await safeNotify('partial completion notice', () => notificationHelper_1.default.notifyPartialCompletion(flagged, 'client', 'vendor'));
             // Real-time: tell client to also confirm
             socket_service_1.default.sendToUser(clientId, 'booking:completion:waiting', {
                 bookingId,
@@ -1306,99 +1319,104 @@ class BookingService {
                 message: 'Your vendor marked the service complete. Please confirm to release their payment.',
             });
         }
-        // Check if both marked complete
-        if (booking.clientMarkedComplete && booking.vendorMarkedComplete) {
-            booking.status = types_1.BookingStatus.COMPLETED;
-            booking.completedAt = new Date();
-            booking.completedBy = 'both';
-            // Fetch vendor for payment and profile updates
-            const vendor = await User_1.default.findById(booking.vendor);
-            let amountToVendor = 0;
-            // Release payment to vendor
-            if (booking.paymentStatus === 'escrowed') {
-                booking.paymentStatus = 'released';
-                // Try by paymentId first, then by reference as fallback
-                let payment = booking.paymentId
-                    ? await Payment_1.default.findById(booking.paymentId)
-                    : await Payment_1.default.findOne({ reference: booking.paymentReference });
-                if (!payment && booking.paymentReference) {
-                    payment = await Payment_1.default.findOne({ reference: booking.paymentReference });
-                }
-                if (vendor && payment) {
-                    amountToVendor = payment.vendorAmount ?? (booking.totalAmount - (payment.platformFee ?? 0));
-                    const previousBalance = vendor.walletBalance || 0;
-                    const promoBonus = booking.promoApplied ? (booking.promoBonusAmount || 0) : 0;
-                    vendor.walletBalance = previousBalance + amountToVendor + promoBonus;
-                    await vendor.save();
-                    payment.escrowStatus = 'released';
-                    await payment.save();
-                    // Notify vendor that payment has actually landed in their wallet
-                    await notificationHelper_1.default.notifyPaymentReceived(payment, vendor._id.toString());
-                    // Create transaction for vendor earning
-                    await transaction_service_1.default.createTransaction({
-                        userId: vendor._id.toString(),
-                        type: types_1.TransactionType.BOOKING_EARNING,
-                        amount: amountToVendor,
-                        description: `Earnings from completed booking #${booking._id.toString().slice(-8)}`,
-                        booking: booking._id.toString(),
-                        payment: payment._id.toString(),
-                    });
-                    // Credit promo bonus as its own distinct transaction so vendors see it as a
-                    // separate line item in their wallet history.
-                    if (promoBonus > 0) {
-                        await transaction_service_1.default.createTransaction({
-                            userId: vendor._id.toString(),
-                            type: types_1.TransactionType.PROMO_BONUS,
-                            amount: promoBonus,
-                            description: `Promo bonus for booking #${booking._id.toString().slice(-8)}`,
-                            booking: booking._id.toString(),
-                            payment: payment._id.toString(),
-                        });
-                        await notificationHelper_1.default.notifyPromoBonusEarned(vendor._id.toString(), booking._id.toString(), promoBonus);
-                        logger_1.default.info(`🎁 Promo bonus ₦${promoBonus.toLocaleString()} credited to vendor ${vendor._id}`);
-                    }
-                    logger_1.default.info(`✅ Released ₦${amountToVendor.toLocaleString()} to vendor ${vendor._id}`);
-                }
-                else {
-                    logger_1.default.error(`❌ Payment release failed — vendor: ${!!vendor}, payment: ${!!payment}, paymentId: ${booking.paymentId}, ref: ${booking.paymentReference}`);
-                }
-            }
-            // Update service completed bookings count
-            const service = await Service_1.default.findById(booking.service);
-            if (service?.metadata) {
-                service.metadata.completedBookings = (service.metadata.completedBookings || 0) + 1;
-                await service.save();
-            }
-            // Update vendor completed bookings count
-            if (vendor?.vendorProfile) {
-                vendor.vendorProfile.completedBookings = (vendor.vendorProfile.completedBookings || 0) + 1;
-                await vendor.save();
-            }
-            // Process referral if this is client's first booking
-            try {
-                await referral_service_1.default.processReferralBooking(booking._id.toString());
-            }
-            catch (error) {
-                logger_1.default.error(`Error processing referral for booking ${booking._id}:`, error.message);
-            }
-            // Push/in-app notifications for both
-            await notificationHelper_1.default.notifyBookingCompleted(booking, clientId, 'client');
-            await notificationHelper_1.default.notifyBookingCompleted(booking, vendorId, 'vendor');
-            // Real-time socket events for both parties
-            socket_service_1.default.sendToUser(clientId, 'booking:completed', {
-                bookingId,
-                message: 'Your booking is complete! Thank you for using LookReal.',
-            });
-            socket_service_1.default.sendToUser(vendorId, 'booking:completed', {
-                bookingId,
-                amount: amountToVendor,
-                message: `₦${amountToVendor.toLocaleString()} has been credited to your wallet!`,
-            });
-            logger_1.default.info(`✅ Booking fully completed and payment released: ${bookingId}`);
+        // Once both have marked it, exactly one request wins the move to
+        // COMPLETED and does the payout. Repeated taps and retries get null here
+        // and pay nothing.
+        const completed = await Booking_1.default.findOneAndUpdate({
+            _id: bookingId,
+            status: { $in: openStatuses },
+            clientMarkedComplete: true,
+            vendorMarkedComplete: true,
+        }, { $set: { status: types_1.BookingStatus.COMPLETED, completedAt: new Date(), completedBy: 'both' } }, { new: true });
+        if (!completed) {
+            logger_1.default.info(`Booking marked complete by ${role}: ${bookingId}`);
+            return (await Booking_1.default.findById(bookingId)) || flagged;
         }
-        await booking.save();
-        logger_1.default.info(`Booking marked complete by ${role}: ${bookingId}`);
-        return booking;
+        let amountToVendor = 0;
+        // Release payment to vendor
+        if (completed.paymentStatus === 'escrowed') {
+            // Try by paymentId first, then by reference as fallback
+            let payment = completed.paymentId ? await Payment_1.default.findById(completed.paymentId) : null;
+            if (!payment && completed.paymentReference) {
+                payment = await Payment_1.default.findOne({ reference: completed.paymentReference });
+            }
+            // Claim the escrow release atomically — the vendor is only credited by
+            // whoever flips it, so no path can pay them twice.
+            const released = payment
+                ? await Payment_1.default.findOneAndUpdate({ _id: payment._id, escrowStatus: { $ne: 'released' } }, { $set: { escrowStatus: 'released', releasedAt: new Date(), vendorPaidAt: new Date() } }, { new: true })
+                : null;
+            if (released) {
+                amountToVendor =
+                    released.vendorAmount ?? (completed.totalAmount - (released.platformFee ?? 0));
+                const promoBonus = completed.promoApplied ? completed.promoBonusAmount || 0 : 0;
+                await User_1.default.updateOne({ _id: completed.vendor }, { $inc: { walletBalance: amountToVendor + promoBonus } });
+                await Booking_1.default.updateOne({ _id: completed._id }, { $set: { paymentStatus: 'released' } });
+                completed.paymentStatus = 'released';
+                // Create transaction for vendor earning
+                await transaction_service_1.default.createTransaction({
+                    userId: vendorId,
+                    type: types_1.TransactionType.BOOKING_EARNING,
+                    amount: amountToVendor,
+                    description: `Earnings from completed booking #${completed._id.toString().slice(-8)}`,
+                    booking: completed._id.toString(),
+                    payment: released._id.toString(),
+                });
+                // Credit promo bonus as its own distinct transaction so vendors see it as a
+                // separate line item in their wallet history.
+                if (promoBonus > 0) {
+                    await transaction_service_1.default.createTransaction({
+                        userId: vendorId,
+                        type: types_1.TransactionType.PROMO_BONUS,
+                        amount: promoBonus,
+                        description: `Promo bonus for booking #${completed._id.toString().slice(-8)}`,
+                        booking: completed._id.toString(),
+                        payment: released._id.toString(),
+                    });
+                    await safeNotify('promo bonus notice', () => notificationHelper_1.default.notifyPromoBonusEarned(vendorId, completed._id.toString(), promoBonus));
+                    logger_1.default.info(`🎁 Promo bonus ₦${promoBonus.toLocaleString()} credited to vendor ${vendorId}`);
+                }
+                // Notify vendor that payment has actually landed in their wallet
+                await safeNotify('payment received notice', () => notificationHelper_1.default.notifyPaymentReceived(released, vendorId));
+                logger_1.default.info(`✅ Released ₦${amountToVendor.toLocaleString()} to vendor ${vendorId}`);
+            }
+            else if (payment) {
+                // Escrow was already released elsewhere (e.g. dispute resolution) —
+                // the vendor has been paid; just bring the booking in line.
+                await Booking_1.default.updateOne({ _id: completed._id }, { $set: { paymentStatus: 'released' } });
+                completed.paymentStatus = 'released';
+                logger_1.default.warn(`Booking ${bookingId}: escrow already released, vendor not credited again`);
+            }
+            else {
+                // No payment record: leave the booking as 'escrowed' so it shows up as
+                // unpaid for admins instead of silently claiming the vendor was paid.
+                logger_1.default.error(`❌ Payment release failed — payment not found. paymentId: ${completed.paymentId}, ref: ${completed.paymentReference}, booking: ${bookingId}`);
+            }
+        }
+        // Update completed-bookings counters atomically
+        await Service_1.default.updateOne({ _id: completed.service, metadata: { $exists: true } }, { $inc: { 'metadata.completedBookings': 1 } });
+        await User_1.default.updateOne({ _id: completed.vendor, vendorProfile: { $exists: true } }, { $inc: { 'vendorProfile.completedBookings': 1 } });
+        // Process referral if this is client's first booking
+        try {
+            await referral_service_1.default.processReferralBooking(completed._id.toString());
+        }
+        catch (error) {
+            logger_1.default.error(`Error processing referral for booking ${completed._id}:`, error.message);
+        }
+        // Push/in-app notifications for both
+        await safeNotify('client completion notice', () => notificationHelper_1.default.notifyBookingCompleted(completed, clientId, 'client'));
+        await safeNotify('vendor completion notice', () => notificationHelper_1.default.notifyBookingCompleted(completed, vendorId, 'vendor'));
+        // Real-time socket events for both parties
+        socket_service_1.default.sendToUser(clientId, 'booking:completed', {
+            bookingId,
+            message: 'Your booking is complete! Thank you for using LookReal.',
+        });
+        socket_service_1.default.sendToUser(vendorId, 'booking:completed', {
+            bookingId,
+            amount: amountToVendor,
+            message: `₦${amountToVendor.toLocaleString()} has been credited to your wallet!`,
+        });
+        logger_1.default.info(`✅ Booking fully completed and payment released: ${bookingId}`);
+        return completed;
     }
     /**
      * Get booking by ID
