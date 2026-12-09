@@ -38,6 +38,8 @@ export interface IUser extends Document {
     withdrawalPin?: string;
     withdrawalPinAttempts?: number;
     withdrawalPinLockedUntil?: Date;
+    emailMarketingOptOut?: boolean;
+    emailMarketingOptOutAt?: Date;
     hasWithdrawalPin?: boolean;
     hearAboutUs: string;
     referralCode: string;

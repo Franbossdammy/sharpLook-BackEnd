@@ -178,6 +178,13 @@ const userSchema = new mongoose_1.Schema({
         type: Date,
         select: false,
     },
+    // Set when the user clicks "Unsubscribe" in a marketing email.
+    // Marketing campaigns always skip these users.
+    emailMarketingOptOut: {
+        type: Boolean,
+        default: false,
+    },
+    emailMarketingOptOutAt: Date,
     hearAboutUs: {
         type: String,
         enum: [

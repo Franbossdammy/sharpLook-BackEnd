@@ -604,6 +604,21 @@ export const runPendingPaymentReconciliation = () => {
   });
 };
 
+/**
+ * Email marketing queue: starts scheduled campaigns that are due and keeps
+ * sending campaigns in progress. Every minute.
+ */
+export const runEmailCampaignQueue = () => {
+  cron.schedule('* * * * *', async () => {
+    try {
+      const emailCampaignService = require('../services/emailCampaign.service').default;
+      await emailCampaignService.runQueue();
+    } catch (error) {
+      logger.error('Error running email campaign queue:', error);
+    }
+  });
+};
+
 export const startCronJobs = () => {
   checkInactiveUsers();
   runProximitySweep();
@@ -617,5 +632,6 @@ export const startCronJobs = () => {
   runAbandonedPromoSlotCleanup();
   runBookingActionReminders();
   runPendingPaymentReconciliation();
-  logger.info('Cron jobs started: inactive users, proximity sweep, dropout detection, booking reminders, review reminders, profile nudges, offer expiry, re-engagement, subscription alerts, abandoned promo cleanup, booking action reminders, payment reconciliation');
+  runEmailCampaignQueue();
+  logger.info('Cron jobs started: inactive users, proximity sweep, dropout detection, booking reminders, review reminders, profile nudges, offer expiry, re-engagement, subscription alerts, abandoned promo cleanup, booking action reminders, payment reconciliation, email campaigns');
 };

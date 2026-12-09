@@ -36,7 +36,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.startCronJobs = exports.runPendingPaymentReconciliation = exports.runBookingActionReminders = exports.runAbandonedPromoSlotCleanup = exports.runSubscriptionExpiryAlerts = exports.runReEngagementNotifications = exports.runOfferExpiryNotifications = exports.runIncompleteProfileReminders = exports.runReviewReminders = exports.runBookingReminders = exports.runDropoutDetection = exports.runProximitySweep = exports.checkInactiveUsers = void 0;
+exports.startCronJobs = exports.runEmailCampaignQueue = exports.runPendingPaymentReconciliation = exports.runBookingActionReminders = exports.runAbandonedPromoSlotCleanup = exports.runSubscriptionExpiryAlerts = exports.runReEngagementNotifications = exports.runOfferExpiryNotifications = exports.runIncompleteProfileReminders = exports.runReviewReminders = exports.runBookingReminders = exports.runDropoutDetection = exports.runProximitySweep = exports.checkInactiveUsers = void 0;
 const node_cron_1 = __importDefault(require("node-cron"));
 const User_1 = __importDefault(require("../models/User"));
 const Booking_1 = __importDefault(require("../models/Booking"));
@@ -604,6 +604,22 @@ const runPendingPaymentReconciliation = () => {
     });
 };
 exports.runPendingPaymentReconciliation = runPendingPaymentReconciliation;
+/**
+ * Email marketing queue: starts scheduled campaigns that are due and keeps
+ * sending campaigns in progress. Every minute.
+ */
+const runEmailCampaignQueue = () => {
+    node_cron_1.default.schedule('* * * * *', async () => {
+        try {
+            const emailCampaignService = require('../services/emailCampaign.service').default;
+            await emailCampaignService.runQueue();
+        }
+        catch (error) {
+            logger_1.default.error('Error running email campaign queue:', error);
+        }
+    });
+};
+exports.runEmailCampaignQueue = runEmailCampaignQueue;
 const startCronJobs = () => {
     (0, exports.checkInactiveUsers)();
     (0, exports.runProximitySweep)();
@@ -617,7 +633,8 @@ const startCronJobs = () => {
     (0, exports.runAbandonedPromoSlotCleanup)();
     (0, exports.runBookingActionReminders)();
     (0, exports.runPendingPaymentReconciliation)();
-    logger_1.default.info('Cron jobs started: inactive users, proximity sweep, dropout detection, booking reminders, review reminders, profile nudges, offer expiry, re-engagement, subscription alerts, abandoned promo cleanup, booking action reminders, payment reconciliation');
+    (0, exports.runEmailCampaignQueue)();
+    logger_1.default.info('Cron jobs started: inactive users, proximity sweep, dropout detection, booking reminders, review reminders, profile nudges, offer expiry, re-engagement, subscription alerts, abandoned promo cleanup, booking action reminders, payment reconciliation, email campaigns');
 };
 exports.startCronJobs = startCronJobs;
 //# sourceMappingURL=cronJobs.js.map
