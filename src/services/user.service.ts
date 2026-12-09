@@ -3,6 +3,7 @@ import Product from '../models/Product';
 import { NotFoundError, BadRequestError, ConflictError } from '../utils/errors';
 import { parsePaginationParams } from '../utils/helpers';
 import logger from '../utils/logger';
+import { checkWithdrawalPin } from '../utils/walletSafety';
 import { VendorType, UserStatus, TopVendorResponse, UserRole } from '../types';
 import mongoose from 'mongoose';
 import redFlagService from './redFlag.service';
@@ -258,11 +259,7 @@ public async changeWithdrawalPin(
 
   // ✅ Verify current PIN
   const bcrypt = require('bcryptjs');
-  const isValidCurrentPin = await bcrypt.compare(currentPin, user.withdrawalPin);
-  
-  if (!isValidCurrentPin) {
-    throw new BadRequestError('Current PIN is incorrect');
-  }
+  await checkWithdrawalPin(user, currentPin, 'Current PIN is incorrect.');
 
   // ✅ Check new PIN is different from current
   const isSameAsOld = await bcrypt.compare(newPin, user.withdrawalPin);
@@ -291,8 +288,13 @@ public async verifyWithdrawalPin(userId: string, pin: string): Promise<boolean> 
     throw new BadRequestError('Withdrawal PIN not set');
   }
 
-  const bcrypt = require('bcryptjs');
-  return await bcrypt.compare(pin, user.withdrawalPin);
+  try {
+    await checkWithdrawalPin(user, pin);
+    return true;
+  } catch (err: any) {
+    if (err?.code === 'PIN_INVALID') return false;
+    throw err; // PIN_LOCKED
+  }
 }
   /**
    * Register as vendor or update vendor profile

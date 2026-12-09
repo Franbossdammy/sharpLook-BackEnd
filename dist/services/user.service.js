@@ -8,6 +8,7 @@ const Product_1 = __importDefault(require("../models/Product"));
 const errors_1 = require("../utils/errors");
 const helpers_1 = require("../utils/helpers");
 const logger_1 = __importDefault(require("../utils/logger"));
+const walletSafety_1 = require("../utils/walletSafety");
 const types_1 = require("../types");
 const mongoose_1 = __importDefault(require("mongoose"));
 const redFlag_service_1 = __importDefault(require("./redFlag.service"));
@@ -182,10 +183,7 @@ class UserService {
         }
         // ✅ Verify current PIN
         const bcrypt = require('bcryptjs');
-        const isValidCurrentPin = await bcrypt.compare(currentPin, user.withdrawalPin);
-        if (!isValidCurrentPin) {
-            throw new errors_1.BadRequestError('Current PIN is incorrect');
-        }
+        await (0, walletSafety_1.checkWithdrawalPin)(user, currentPin, 'Current PIN is incorrect.');
         // ✅ Check new PIN is different from current
         const isSameAsOld = await bcrypt.compare(newPin, user.withdrawalPin);
         if (isSameAsOld) {
@@ -207,8 +205,15 @@ class UserService {
         if (!user.withdrawalPin) {
             throw new errors_1.BadRequestError('Withdrawal PIN not set');
         }
-        const bcrypt = require('bcryptjs');
-        return await bcrypt.compare(pin, user.withdrawalPin);
+        try {
+            await (0, walletSafety_1.checkWithdrawalPin)(user, pin);
+            return true;
+        }
+        catch (err) {
+            if (err?.code === 'PIN_INVALID')
+                return false;
+            throw err; // PIN_LOCKED
+        }
     }
     /**
      * Register as vendor or update vendor profile

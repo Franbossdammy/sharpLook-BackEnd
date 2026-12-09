@@ -5,6 +5,12 @@ import { NotFoundError, BadRequestError } from '../utils/errors';
 import { generateRandomString, parsePaginationParams } from '../utils/helpers';
 import { TransactionType, PaymentStatus } from '../types';
 import logger from '../utils/logger';
+import {
+  checkWithdrawalPin,
+  closeWithdrawalWithRefund,
+  creditWallet,
+  debitWalletIfEnough,
+} from '../utils/walletSafety';
 
 class WalletService {
 
@@ -106,23 +112,12 @@ public async requestWithdrawal(
   }
 
   // Verify withdrawal PIN
-  const bcrypt = require('bcryptjs');
-  
   // ✅ Now this check will work correctly
   if (!user.withdrawalPin) {
     throw new BadRequestError('Please set up your withdrawal PIN first');
   }
 
-  const isPinValid = await bcrypt.compare(data.pin, user.withdrawalPin);
-  if (!isPinValid) {
-    throw new BadRequestError('Invalid withdrawal PIN');
-  }
-
-  // Check balance
-  const balance = user.walletBalance || 0;
-  if (balance < data.amount) {
-    throw new BadRequestError('Insufficient wallet balance');
-  }
+  await checkWithdrawalPin(user, data.pin, 'Invalid withdrawal PIN.');
 
   // Check minimum withdrawal
   if (data.amount < 1000) {
@@ -136,25 +131,35 @@ public async requestWithdrawal(
   const withdrawalFee = 100;
   const netAmount = data.amount - withdrawalFee;
 
-  // Create withdrawal request
-  const withdrawal = await Withdrawal.create({
-    user: userId,
-    amount: data.amount,
-    bankName: data.bankName,
-    bankCode: data.bankCode, // ✅ Store it directly
+  // Check balance and deduct in one atomic step so two requests sent at the
+  // same moment can't both pass the check.
+  const debit = await debitWalletIfEnough(userId, data.amount);
+  if (!debit) {
+    throw new BadRequestError('Insufficient wallet balance');
+  }
+  const balance = debit.before;
 
-    accountNumber: data.accountNumber,
-    accountName: data.accountName,
-    reference,
-    withdrawalFee,
-    netAmount,
-    status: 'pending',
-    requestedAt: new Date(),
-  });
+  // Create withdrawal request (money is held until processed)
+  let withdrawal: IWithdrawal;
+  try {
+    withdrawal = await Withdrawal.create({
+      user: userId,
+      amount: data.amount,
+      bankName: data.bankName,
+      bankCode: data.bankCode, // ✅ Store it directly
 
-  // Deduct from wallet balance (held until processed)
-  user.walletBalance = balance - data.amount;
-  await user.save();
+      accountNumber: data.accountNumber,
+      accountName: data.accountName,
+      reference,
+      withdrawalFee,
+      netAmount,
+      status: 'pending',
+      requestedAt: new Date(),
+    });
+  } catch (err) {
+    await creditWallet(userId, data.amount);
+    throw err;
+  }
 
   // Create transaction record
   await Transaction.create({
@@ -162,7 +167,7 @@ public async requestWithdrawal(
     type: TransactionType.WITHDRAWAL,
     amount: -data.amount,
     balanceBefore: balance,
-    balanceAfter: user.walletBalance,
+    balanceAfter: debit.after,
     status: PaymentStatus.PENDING,
     reference: `TXN-${Date.now()}-${generateRandomString(8)}`,
     description: `Withdrawal to ${data.bankName} - ${data.accountNumber}`,
@@ -218,23 +223,20 @@ public async processWithdrawal(
       throw new BadRequestError('Only pending withdrawals can be rejected');
     }
 
-    // Update status
-    withdrawal.status = 'rejected';
-    withdrawal.rejectedAt = new Date();
-    withdrawal.rejectionReason = reason;
-    withdrawal.processedBy = adminId as any;
-    await withdrawal.save();
-
-    // Refund to wallet
-    const user = await User.findById(withdrawal.user);
-    if (user) {
-      user.walletBalance = (user.walletBalance || 0) + withdrawal.amount;
-      await user.save();
+    // Mark rejected + refund exactly once (safe against double clicks)
+    const closed = await closeWithdrawalWithRefund(
+      withdrawalId,
+      'rejected',
+      { rejectedAt: new Date(), rejectionReason: reason, processedBy: adminId },
+      ['pending']
+    );
+    if (!closed) {
+      throw new BadRequestError('Only pending withdrawals can be rejected');
     }
 
-    logger.info(`Withdrawal rejected: ${withdrawal.reference}`);
+    logger.info(`Withdrawal rejected: ${closed.withdrawal.reference}`);
 
-    return withdrawal;
+    return closed.withdrawal;
   }
 
   /**

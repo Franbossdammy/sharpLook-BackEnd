@@ -1022,8 +1022,7 @@ class NotificationHelper {
                     inApp: true,
                 },
             };
-            console.log('📝 Notification Data Prepared:');
-            console.log(JSON.stringify(notificationData, null, 2));
+            console.log('📝 Notification Data Prepared');
             console.log('');
             console.log('📤 Calling notificationService.sendBulkNotifications...');
             console.log('');

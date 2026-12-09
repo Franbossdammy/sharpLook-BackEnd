@@ -169,6 +169,15 @@ const userSchema = new mongoose_1.Schema({
         type: String,
         select: false,
     },
+    withdrawalPinAttempts: {
+        type: Number,
+        default: 0,
+        select: false,
+    },
+    withdrawalPinLockedUntil: {
+        type: Date,
+        select: false,
+    },
     hearAboutUs: {
         type: String,
         enum: [

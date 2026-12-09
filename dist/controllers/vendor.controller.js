@@ -82,7 +82,7 @@ class VendorController {
             const { documentType } = req.body;
             console.log('📤 Upload request received');
             console.log('📁 req.file:', req.file);
-            console.log('📋 req.body:', req.body);
+            console.log('📋 documentType:', documentType);
             // ✅ Validate file exists
             if (!req.file) {
                 throw new errors_1.BadRequestError('No document file uploaded');

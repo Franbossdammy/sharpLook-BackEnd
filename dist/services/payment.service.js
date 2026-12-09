@@ -49,6 +49,7 @@ const helpers_1 = require("../utils/helpers");
 const axios_1 = __importDefault(require("axios"));
 const crypto_1 = __importDefault(require("crypto"));
 const logger_1 = __importDefault(require("../utils/logger"));
+const walletSafety_1 = require("../utils/walletSafety");
 const notificationHelper_1 = __importDefault(require("../utils/notificationHelper"));
 const mongoose_1 = __importDefault(require("mongoose"));
 const order_service_1 = __importDefault(require("./order.service"));
@@ -154,7 +155,8 @@ class PaymentService {
     async handlePaystackWebhook(event) {
         const { event: eventType, data } = event;
         console.log('📩 Paystack webhook received:', eventType);
-        console.log('📦 Webhook data:', JSON.stringify(data, null, 2));
+        // Summary only — the full payload has card authorization codes.
+        console.log('📦 Webhook summary:', { event: eventType, reference: data?.reference, status: data?.status, amount: data?.amount });
         if (eventType === 'charge.success') {
             console.log('✅ Routing to handleSuccessfulPayment');
             await this.handleSuccessfulPayment(data);
@@ -380,19 +382,23 @@ class PaymentService {
         if (booking.status !== types_1.BookingStatus.COMPLETED) {
             throw new errors_1.BadRequestError('Booking must be completed before releasing payment');
         }
-        // Update payment
-        payment.status = types_1.PaymentStatus.RELEASED;
-        payment.escrowStatus = 'released';
-        payment.releasedAt = new Date();
-        payment.vendorPaidAt = new Date();
-        await payment.save();
+        // Claim the release atomically so two calls can't both credit the vendor
+        const claimed = await Payment_1.default.findOneAndUpdate({ _id: payment._id, escrowStatus: { $ne: 'released' } }, {
+            $set: {
+                status: types_1.PaymentStatus.RELEASED,
+                escrowStatus: 'released',
+                releasedAt: new Date(),
+                vendorPaidAt: new Date(),
+            },
+        }, { new: true });
+        if (!claimed) {
+            throw new errors_1.BadRequestError('Payment already released');
+        }
         // Credit vendor wallet
-        const vendor = await User_1.default.findById(booking.vendor);
+        const amountToCredit = payment.vendorAmount || 0;
+        const vendor = await User_1.default.findOneAndUpdate({ _id: booking.vendor }, { $inc: { walletBalance: amountToCredit } }, { new: true });
         if (vendor) {
-            const previousBalance = vendor.walletBalance || 0;
-            const amountToCredit = payment.vendorAmount || 0;
-            vendor.walletBalance = previousBalance + amountToCredit;
-            await vendor.save();
+            const previousBalance = (vendor.walletBalance || 0) - amountToCredit;
             // ✅ CREATE TRANSACTION FOR VENDOR EARNING
             await Transaction_1.default.create({
                 user: vendor._id,
@@ -1056,16 +1062,15 @@ class PaymentService {
         const Withdrawal = require('../models/Withdrawal').default;
         const withdrawal = await Withdrawal.findOne({ reference });
         if (withdrawal) {
-            withdrawal.status = 'failed';
-            withdrawal.failedAt = new Date();
-            withdrawal.failureReason = 'Transfer failed';
-            withdrawal.paystackTransferCode = transfer_code;
-            await withdrawal.save();
-            // Refund to wallet
-            const user = await User_1.default.findById(withdrawal.user);
-            if (user) {
-                user.walletBalance = (user.walletBalance || 0) + withdrawal.amount;
-                await user.save();
+            // Mark failed + refund exactly once (webhook retries / already refunded)
+            const closed = await (0, walletSafety_1.closeWithdrawalWithRefund)(withdrawal._id.toString(), 'failed', {
+                failedAt: new Date(),
+                failureReason: 'Transfer failed',
+                paystackTransferCode: transfer_code,
+            });
+            if (!closed) {
+                logger_1.default.info(`Transfer failed for ${reference} but withdrawal already closed; no refund`);
+                return;
             }
             // ✅ Notify user about failed withdrawal
             try {

@@ -51,6 +51,8 @@ export interface IUser extends Document {
   preferences?: IUserPreferences;
   
   withdrawalPin?: string;
+  withdrawalPinAttempts?: number;
+  withdrawalPinLockedUntil?: Date;
   hasWithdrawalPin?: boolean; // ✅ Add this computed field
 
   hearAboutUs: string;
@@ -281,6 +283,15 @@ const userSchema = new Schema<IUser>(
     
     withdrawalPin: {
       type: String,
+      select: false,
+    },
+    withdrawalPinAttempts: {
+      type: Number,
+      default: 0,
+      select: false,
+    },
+    withdrawalPinLockedUntil: {
+      type: Date,
       select: false,
     },
     hearAboutUs: {

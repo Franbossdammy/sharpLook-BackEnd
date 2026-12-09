@@ -362,7 +362,7 @@ class NotificationService {
       
       // TODO: Implement Firebase Admin SDK sending
       // This is placeholder - you'll need Firebase Admin SDK setup
-      logger.info(`FCM push notification would be sent to: ${tokens.join(', ')}`);
+      logger.info(`FCM push notification would be sent to ${tokens.length} device(s)`);
       
     } catch (error) {
       logger.error('Failed to send FCM notification:', error);
@@ -481,7 +481,7 @@ class NotificationService {
    */
   public async unregisterDeviceToken(token: string): Promise<void> {
     await DeviceToken.findOneAndUpdate({ token }, { isActive: false });
-    logger.info(`Device token unregistered: ${token}`);
+    logger.info(`Device token unregistered: ${String(token).substring(0, 12)}...`);
   }
 
   /**

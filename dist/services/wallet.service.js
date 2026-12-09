@@ -10,6 +10,7 @@ const errors_1 = require("../utils/errors");
 const helpers_1 = require("../utils/helpers");
 const types_1 = require("../types");
 const logger_1 = __importDefault(require("../utils/logger"));
+const walletSafety_1 = require("../utils/walletSafety");
 class WalletService {
     /**
      * Get wallet balance
@@ -72,20 +73,11 @@ class WalletService {
             throw new errors_1.NotFoundError('User not found');
         }
         // Verify withdrawal PIN
-        const bcrypt = require('bcryptjs');
         // ✅ Now this check will work correctly
         if (!user.withdrawalPin) {
             throw new errors_1.BadRequestError('Please set up your withdrawal PIN first');
         }
-        const isPinValid = await bcrypt.compare(data.pin, user.withdrawalPin);
-        if (!isPinValid) {
-            throw new errors_1.BadRequestError('Invalid withdrawal PIN');
-        }
-        // Check balance
-        const balance = user.walletBalance || 0;
-        if (balance < data.amount) {
-            throw new errors_1.BadRequestError('Insufficient wallet balance');
-        }
+        await (0, walletSafety_1.checkWithdrawalPin)(user, data.pin, 'Invalid withdrawal PIN.');
         // Check minimum withdrawal
         if (data.amount < 1000) {
             throw new errors_1.BadRequestError('Minimum withdrawal is ₦1,000');
@@ -95,30 +87,41 @@ class WalletService {
         // Calculate withdrawal fee
         const withdrawalFee = 100;
         const netAmount = data.amount - withdrawalFee;
-        // Create withdrawal request
-        const withdrawal = await Withdrawal_1.default.create({
-            user: userId,
-            amount: data.amount,
-            bankName: data.bankName,
-            bankCode: data.bankCode, // ✅ Store it directly
-            accountNumber: data.accountNumber,
-            accountName: data.accountName,
-            reference,
-            withdrawalFee,
-            netAmount,
-            status: 'pending',
-            requestedAt: new Date(),
-        });
-        // Deduct from wallet balance (held until processed)
-        user.walletBalance = balance - data.amount;
-        await user.save();
+        // Check balance and deduct in one atomic step so two requests sent at the
+        // same moment can't both pass the check.
+        const debit = await (0, walletSafety_1.debitWalletIfEnough)(userId, data.amount);
+        if (!debit) {
+            throw new errors_1.BadRequestError('Insufficient wallet balance');
+        }
+        const balance = debit.before;
+        // Create withdrawal request (money is held until processed)
+        let withdrawal;
+        try {
+            withdrawal = await Withdrawal_1.default.create({
+                user: userId,
+                amount: data.amount,
+                bankName: data.bankName,
+                bankCode: data.bankCode, // ✅ Store it directly
+                accountNumber: data.accountNumber,
+                accountName: data.accountName,
+                reference,
+                withdrawalFee,
+                netAmount,
+                status: 'pending',
+                requestedAt: new Date(),
+            });
+        }
+        catch (err) {
+            await (0, walletSafety_1.creditWallet)(userId, data.amount);
+            throw err;
+        }
         // Create transaction record
         await Transaction_1.default.create({
             user: userId,
             type: types_1.TransactionType.WITHDRAWAL,
             amount: -data.amount,
             balanceBefore: balance,
-            balanceAfter: user.walletBalance,
+            balanceAfter: debit.after,
             status: types_1.PaymentStatus.PENDING,
             reference: `TXN-${Date.now()}-${(0, helpers_1.generateRandomString)(8)}`,
             description: `Withdrawal to ${data.bankName} - ${data.accountNumber}`,
@@ -159,20 +162,13 @@ class WalletService {
         if (withdrawal.status !== 'pending') {
             throw new errors_1.BadRequestError('Only pending withdrawals can be rejected');
         }
-        // Update status
-        withdrawal.status = 'rejected';
-        withdrawal.rejectedAt = new Date();
-        withdrawal.rejectionReason = reason;
-        withdrawal.processedBy = adminId;
-        await withdrawal.save();
-        // Refund to wallet
-        const user = await User_1.default.findById(withdrawal.user);
-        if (user) {
-            user.walletBalance = (user.walletBalance || 0) + withdrawal.amount;
-            await user.save();
+        // Mark rejected + refund exactly once (safe against double clicks)
+        const closed = await (0, walletSafety_1.closeWithdrawalWithRefund)(withdrawalId, 'rejected', { rejectedAt: new Date(), rejectionReason: reason, processedBy: adminId }, ['pending']);
+        if (!closed) {
+            throw new errors_1.BadRequestError('Only pending withdrawals can be rejected');
         }
-        logger_1.default.info(`Withdrawal rejected: ${withdrawal.reference}`);
-        return withdrawal;
+        logger_1.default.info(`Withdrawal rejected: ${closed.withdrawal.reference}`);
+        return closed.withdrawal;
     }
     /**
      * Get withdrawal by ID
