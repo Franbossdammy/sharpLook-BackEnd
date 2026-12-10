@@ -386,7 +386,7 @@ class EmailCampaignService {
     // ── Send / schedule / cancel ────────────────────────────────────────────
     assertCanSendFromHere() {
         if (!config_1.default.isLocalDev && /localhost|127\.0\.0\.1/.test(config_1.default.urls.backend)) {
-            throw new errors_1.BadRequestError('BACKEND_URL is not set on the server, so unsubscribe links would not work. Set BACKEND_URL to the public API address first.');
+            throw new errors_1.BadRequestError('The server address points to localhost, so unsubscribe links would not work. Fix BACKEND_URL on the server first.');
         }
     }
     /** Snapshot the audience into recipient rows. Safe to run twice. */

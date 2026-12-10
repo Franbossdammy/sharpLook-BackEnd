@@ -154,7 +154,15 @@ email: {
   
   urls: {
     frontend: process.env.FRONTEND_URL || 'http://localhost:3000',
-    backend: process.env.BACKEND_URL || 'http://localhost:5000',
+    // BACKEND_URL wins if set. Otherwise use the address Render gives the service
+    // automatically, and on any real server fall back to the live API address,
+    // so links in emails (e.g. unsubscribe) work without extra setup.
+    backend:
+      process.env.BACKEND_URL ||
+      process.env.RENDER_EXTERNAL_URL ||
+      ((process.env.NODE_ENV || 'development') === 'development' && !process.env.RENDER
+        ? 'http://localhost:5000'
+        : 'https://sharplook-backend-production.onrender.com'),
   },
   
   rateLimit: {
