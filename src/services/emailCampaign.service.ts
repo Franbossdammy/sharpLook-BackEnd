@@ -408,7 +408,7 @@ class EmailCampaignService {
   private assertCanSendFromHere() {
     if (!config.isLocalDev && /localhost|127\.0\.0\.1/.test(config.urls.backend)) {
       throw new BadRequestError(
-        'BACKEND_URL is not set on the server, so unsubscribe links would not work. Set BACKEND_URL to the public API address first.'
+        'The server address points to localhost, so unsubscribe links would not work. Fix BACKEND_URL on the server first.'
       );
     }
   }
