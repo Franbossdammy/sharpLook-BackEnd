@@ -74,6 +74,7 @@ declare class EmailCampaignService {
         }> & {
             __v: number;
         })[];
+        missed: number;
     }>;
     create(input: CampaignInput, adminId: string): Promise<mongoose.Document<unknown, {}, IEmailCampaign, {}, {}> & IEmailCampaign & Required<{
         _id: mongoose.Types.ObjectId;
@@ -86,7 +87,13 @@ declare class EmailCampaignService {
         __v: number;
     }>;
     remove(id: string): Promise<void>;
-    duplicate(id: string, adminId: string): Promise<mongoose.Document<unknown, {}, IEmailCampaign, {}, {}> & IEmailCampaign & Required<{
+    /**
+     * Copy a campaign as a new draft. With onlyMissed, the copy goes only to people
+     * the original never reached (stopped, failed or still waiting), so nobody gets it twice.
+     */
+    duplicate(id: string, adminId: string, opts?: {
+        onlyMissed?: boolean;
+    }): Promise<mongoose.Document<unknown, {}, IEmailCampaign, {}, {}> & IEmailCampaign & Required<{
         _id: mongoose.Types.ObjectId;
     }> & {
         __v: number;
