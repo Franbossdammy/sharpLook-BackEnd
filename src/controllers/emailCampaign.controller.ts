@@ -41,7 +41,8 @@ class EmailCampaignController {
   });
 
   public duplicate = asyncHandler(async (req: AuthRequest, res: Response, _next: NextFunction) => {
-    const data = await emailCampaignService.duplicate(req.params.id, req.user!.id);
+    const onlyMissed = req.body?.onlyMissed === true || req.query.onlyMissed === 'true';
+    const data = await emailCampaignService.duplicate(req.params.id, req.user!.id, { onlyMissed });
     return ResponseHandler.success(res, 'Campaign duplicated', data, 201);
   });
 

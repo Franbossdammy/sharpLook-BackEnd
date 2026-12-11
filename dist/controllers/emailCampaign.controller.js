@@ -38,7 +38,8 @@ class EmailCampaignController {
             return response_1.default.success(res, 'Campaign deleted');
         });
         this.duplicate = (0, error_1.asyncHandler)(async (req, res, _next) => {
-            const data = await emailCampaign_service_1.default.duplicate(req.params.id, req.user.id);
+            const onlyMissed = req.body?.onlyMissed === true || req.query.onlyMissed === 'true';
+            const data = await emailCampaign_service_1.default.duplicate(req.params.id, req.user.id, { onlyMissed });
             return response_1.default.success(res, 'Campaign duplicated', data, 201);
         });
         this.preview = (0, error_1.asyncHandler)(async (req, res, _next) => {

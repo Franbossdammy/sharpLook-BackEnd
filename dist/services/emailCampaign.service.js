@@ -78,6 +78,13 @@ const SAMPLE_RECIPIENT = {
     location: { city: 'Ikeja', state: 'Lagos' },
     vendorProfile: { businessName: 'Ada Glam Studio', location: { city: 'Ikeja', state: 'Lagos' } },
 };
+/** Recipients the campaign never reached, ignoring people who unsubscribed or were removed */
+const MISSED_FILTER = {
+    $or: [
+        { status: { $in: ['pending', 'failed'] } },
+        { status: 'skipped', error: { $not: /unsubscribed|removed/i } },
+    ],
+};
 class EmailCampaignService {
     constructor() {
         this.workerRunning = false;
@@ -292,7 +299,8 @@ class EmailCampaignService {
             .sort({ updatedAt: -1 })
             .limit(200)
             .lean();
-        return { campaign, progress: byStatus, failures };
+        const missed = await EmailCampaign_1.EmailCampaignRecipient.countDocuments({ campaign: id, ...MISSED_FILTER });
+        return { campaign, progress: byStatus, failures, missed };
     }
     async create(input, adminId) {
         const data = this.cleanInput(input);
@@ -331,16 +339,40 @@ class EmailCampaignService {
         await EmailCampaign_1.EmailCampaignRecipient.deleteMany({ campaign: c._id });
         await c.deleteOne();
     }
-    async duplicate(id, adminId) {
+    /**
+     * Copy a campaign as a new draft. With onlyMissed, the copy goes only to people
+     * the original never reached (stopped, failed or still waiting), so nobody gets it twice.
+     */
+    async duplicate(id, adminId, opts = {}) {
         const c = await EmailCampaign_1.default.findById(id).lean();
         if (!c)
             throw new errors_1.NotFoundError('Campaign not found');
+        let audience = c.audience;
+        let name = `${c.name} (copy)`;
+        if (opts.onlyMissed) {
+            if (c.status === 'sending' || c.status === 'scheduled') {
+                throw new errors_1.BadRequestError('This campaign is still running. Wait for it to finish or stop it first.');
+            }
+            const missed = await EmailCampaign_1.EmailCampaignRecipient.find({
+                campaign: id,
+                ...MISSED_FILTER,
+            })
+                .select('email')
+                .lean();
+            const emails = [...new Set(missed.map((r) => String(r.email).toLowerCase()).filter(Boolean))];
+            if (!emails.length)
+                throw new errors_1.BadRequestError('Everyone on this campaign already got it. Nobody is left to send to.');
+            if (emails.length > 2000)
+                throw new errors_1.BadRequestError('Too many people missed out to send this way (over 2,000).');
+            audience = { type: 'specific', emails };
+            name = `${c.name} (rest)`;
+        }
         return EmailCampaign_1.default.create({
-            name: `${c.name} (copy)`.slice(0, 150),
+            name: name.slice(0, 150),
             subject: c.subject,
             preheader: c.preheader,
             content: c.content,
-            audience: c.audience,
+            audience,
             status: 'draft',
             createdBy: adminId,
             updatedBy: adminId,

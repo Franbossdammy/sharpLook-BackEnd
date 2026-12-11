@@ -67,6 +67,14 @@ export interface CampaignInput {
   audience?: Partial<IEmailAudience>;
 }
 
+/** Recipients the campaign never reached, ignoring people who unsubscribed or were removed */
+const MISSED_FILTER = {
+  $or: [
+    { status: { $in: ['pending', 'failed'] } },
+    { status: 'skipped', error: { $not: /unsubscribed|removed/i } },
+  ],
+};
+
 class EmailCampaignService {
   private resend: Resend;
   private workerRunning = false;
@@ -310,7 +318,9 @@ class EmailCampaignService {
       .limit(200)
       .lean();
 
-    return { campaign, progress: byStatus, failures };
+    const missed = await EmailCampaignRecipient.countDocuments({ campaign: id, ...MISSED_FILTER });
+
+    return { campaign, progress: byStatus, failures, missed };
   }
 
   public async create(input: CampaignInput, adminId: string) {
@@ -351,15 +361,39 @@ class EmailCampaignService {
     await c.deleteOne();
   }
 
-  public async duplicate(id: string, adminId: string) {
+  /**
+   * Copy a campaign as a new draft. With onlyMissed, the copy goes only to people
+   * the original never reached (stopped, failed or still waiting), so nobody gets it twice.
+   */
+  public async duplicate(id: string, adminId: string, opts: { onlyMissed?: boolean } = {}) {
     const c = await EmailCampaign.findById(id).lean();
     if (!c) throw new NotFoundError('Campaign not found');
+
+    let audience: any = c.audience;
+    let name = `${c.name} (copy)`;
+    if (opts.onlyMissed) {
+      if (c.status === 'sending' || c.status === 'scheduled') {
+        throw new BadRequestError('This campaign is still running. Wait for it to finish or stop it first.');
+      }
+      const missed = await EmailCampaignRecipient.find({
+        campaign: id,
+        ...MISSED_FILTER,
+      })
+        .select('email')
+        .lean();
+      const emails = [...new Set(missed.map((r: any) => String(r.email).toLowerCase()).filter(Boolean))];
+      if (!emails.length) throw new BadRequestError('Everyone on this campaign already got it. Nobody is left to send to.');
+      if (emails.length > 2000) throw new BadRequestError('Too many people missed out to send this way (over 2,000).');
+      audience = { type: 'specific', emails };
+      name = `${c.name} (rest)`;
+    }
+
     return EmailCampaign.create({
-      name: `${c.name} (copy)`.slice(0, 150),
+      name: name.slice(0, 150),
       subject: c.subject,
       preheader: c.preheader,
       content: c.content,
-      audience: c.audience,
+      audience,
       status: 'draft',
       createdBy: adminId,
       updatedBy: adminId,
