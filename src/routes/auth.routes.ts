@@ -2,7 +2,7 @@ import { Router } from 'express';
 import authController from '../controllers/auth.controller';
 import { authenticate } from '../middlewares/auth';
 import { validate } from '../middlewares/validate';
-import { authLimiter, passwordResetLimiter } from '../middlewares/rateLimit';
+import { authLimiter, passwordResetLimiter, codeVerifyLimiter } from '../middlewares/rateLimit';
 import {
   registerValidation,
   loginValidation,
@@ -60,6 +60,7 @@ router.post('/logout', authenticate, authController.logout);
  */
 router.post(
   '/verify-email',
+  codeVerifyLimiter,
   validate(verifyEmailValidation),
   authController.verifyEmail
 );

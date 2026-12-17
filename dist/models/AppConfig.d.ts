@@ -6,7 +6,7 @@ export interface IAppConfig extends Document {
     updateMessage: string;
 }
 declare const _default: mongoose.Model<IAppConfig, {}, {}, {}, mongoose.Document<unknown, {}, IAppConfig, {}, {}> & IAppConfig & Required<{
-    _id: unknown;
+    _id: mongoose.Types.ObjectId;
 }> & {
     __v: number;
 }, any>;

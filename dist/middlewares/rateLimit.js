@@ -3,7 +3,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.paymentLimiter = exports.searchLimiter = exports.uploadLimiter = exports.passwordResetLimiter = exports.authLimiter = exports.apiLimiter = void 0;
+exports.codeVerifyLimiter = exports.paymentLimiter = exports.searchLimiter = exports.uploadLimiter = exports.passwordResetLimiter = exports.authLimiter = exports.apiLimiter = void 0;
 const express_rate_limit_1 = __importDefault(require("express-rate-limit"));
 const jsonwebtoken_1 = __importDefault(require("jsonwebtoken"));
 const config_1 = __importDefault(require("../config"));
@@ -108,6 +108,20 @@ exports.paymentLimiter = (0, express_rate_limit_1.default)({
     legacyHeaders: false,
     handler: (_req, res) => {
         response_1.default.error(res, 'Too many payment requests, please try again later', 429, undefined, 'PAYMENT_RATE_LIMIT_EXCEEDED');
+    },
+});
+/**
+ * Rate limiter for checking 6-digit codes (email verification).
+ * Only wrong codes count, so a real user typing it right is never blocked.
+ */
+exports.codeVerifyLimiter = (0, express_rate_limit_1.default)({
+    windowMs: 15 * 60 * 1000, // 15 minutes
+    max: 10, // 10 wrong codes per window
+    standardHeaders: true,
+    legacyHeaders: false,
+    skipSuccessfulRequests: true,
+    handler: (_req, res) => {
+        response_1.default.error(res, 'Too many wrong codes, please wait a few minutes and try again', 429, undefined, 'CODE_RATE_LIMIT_EXCEEDED');
     },
 });
 //# sourceMappingURL=rateLimit.js.map

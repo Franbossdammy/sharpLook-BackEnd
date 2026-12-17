@@ -39,7 +39,7 @@ router.post('/logout', auth_1.authenticate, auth_controller_1.default.logout);
  * @desc    Verify email address
  * @access  Public
  */
-router.post('/verify-email', (0, validate_1.validate)(auth_validation_1.verifyEmailValidation), auth_controller_1.default.verifyEmail);
+router.post('/verify-email', rateLimit_1.codeVerifyLimiter, (0, validate_1.validate)(auth_validation_1.verifyEmailValidation), auth_controller_1.default.verifyEmail);
 /**
  * @route   POST /api/v1/auth/resend-verification
  * @desc    Resend verification email

@@ -107,7 +107,7 @@ export interface IRedFlag extends Document {
     expiresAt?: Date;
 }
 declare const _default: mongoose.Model<IRedFlag, {}, {}, {}, mongoose.Document<unknown, {}, IRedFlag, {}, {}> & IRedFlag & Required<{
-    _id: unknown;
+    _id: mongoose.Types.ObjectId;
 }> & {
     __v: number;
 }, any>;
