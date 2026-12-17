@@ -146,3 +146,24 @@ export const paymentLimiter = rateLimit({
     );
   },
 });
+
+/**
+ * Rate limiter for checking 6-digit codes (email verification).
+ * Only wrong codes count, so a real user typing it right is never blocked.
+ */
+export const codeVerifyLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 minutes
+  max: 10, // 10 wrong codes per window
+  standardHeaders: true,
+  legacyHeaders: false,
+  skipSuccessfulRequests: true,
+  handler: (_req: Request, res: Response) => {
+    ResponseHandler.error(
+      res,
+      'Too many wrong codes, please wait a few minutes and try again',
+      429,
+      undefined,
+      'CODE_RATE_LIMIT_EXCEEDED'
+    );
+  },
+});

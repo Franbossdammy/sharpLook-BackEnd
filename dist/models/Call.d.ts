@@ -11,7 +11,7 @@ export interface ICall extends Document {
     updatedAt: Date;
 }
 declare const _default: mongoose.Model<ICall, {}, {}, {}, mongoose.Document<unknown, {}, ICall, {}, {}> & ICall & Required<{
-    _id: unknown;
+    _id: mongoose.Types.ObjectId;
 }> & {
     __v: number;
 }, any>;

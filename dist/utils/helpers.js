@@ -20,7 +20,7 @@ const generateReferralCode = (length = 8) => {
     const characters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
     let result = '';
     for (let i = 0; i < length; i++) {
-        result += characters.charAt(Math.floor(Math.random() * characters.length));
+        result += characters.charAt(crypto_1.default.randomInt(characters.length));
     }
     return result;
 };
@@ -29,9 +29,8 @@ exports.generateReferralCode = generateReferralCode;
  * Generate verification token
  */
 const generateVerificationToken = () => {
-    // Generate a random 6-digit number (100000 to 999999)
-    const otp = Math.floor(100000 + Math.random() * 900000);
-    return otp.toString();
+    // Secure random 6-digit number (100000 to 999999)
+    return crypto_1.default.randomInt(100000, 1000000).toString();
 };
 exports.generateVerificationToken = generateVerificationToken;
 /**
@@ -160,7 +159,7 @@ exports.maskPhone = maskPhone;
  */
 const generateTransactionRef = (prefix = 'TXN') => {
     const timestamp = Date.now();
-    const random = Math.floor(Math.random() * 1000000);
+    const random = crypto_1.default.randomInt(1000000);
     return `${prefix}-${timestamp}-${random}`;
 };
 exports.generateTransactionRef = generateTransactionRef;
@@ -263,7 +262,7 @@ exports.sanitizeFilename = sanitizeFilename;
 const generateOTP = (length = 6) => {
     let otp = '';
     for (let i = 0; i < length; i++) {
-        otp += Math.floor(Math.random() * 10);
+        otp += crypto_1.default.randomInt(10);
     }
     return otp;
 };

@@ -13,7 +13,6 @@
     "migrate": "ts-node src/seed/admin.seed.ts",
     "migrate:services": "ts-node src/seed/backfillTotalServices.ts",
     "seed:vendors": "ts-node src/seed/runVendorSeed.ts"
-
   },
   "keywords": [
     "booking",
@@ -23,10 +22,8 @@
   "author": "SharpLook",
   "license": "MIT",
   "dependencies": {
-    "agenda": "^5.0.0",
     "axios": "^1.13.2",
     "bcryptjs": "^2.4.3",
-    "bull": "^4.12.0",
     "cloudinary": "^1.41.0",
     "compression": "^1.7.4",
     "cookie-parser": "^1.4.6",
@@ -37,7 +34,6 @@
     "express-mongo-sanitize": "^2.2.0",
     "express-rate-limit": "^7.1.5",
     "express-validator": "^7.0.1",
-    "firebase-admin": "^12.0.0",
     "geolib": "^3.3.4",
     "handlebars": "^4.7.8",
     "helmet": "^7.1.0",
@@ -49,7 +45,6 @@
     "morgan": "^1.10.0",
     "multer": "^1.4.5-lts.1",
     "node-cron": "^3.0.3",
-    "nodemailer": "^6.9.7",
     "react-hot-toast": "^2.6.0",
     "redis": "^4.6.11",
     "resend": "^6.4.2",
@@ -59,7 +54,6 @@
     "socket.io-client": "^4.8.1",
     "stripe": "^14.9.0",
     "twilio": "^4.20.0",
-    "uuid": "^9.0.1",
     "winston": "^3.11.0"
   },
   "devDependencies": {
@@ -75,9 +69,7 @@
     "@types/multer": "^1.4.11",
     "@types/node": "^20.10.5",
     "@types/node-cron": "^3.0.11",
-    "@types/nodemailer": "^6.4.14",
     "@types/supertest": "^6.0.2",
-    "@types/uuid": "^9.0.7",
     "@typescript-eslint/eslint-plugin": "^6.15.0",
     "@typescript-eslint/parser": "^6.15.0",
     "eslint": "^8.56.0",

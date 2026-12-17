@@ -70,7 +70,7 @@ declare class EmailCampaignService {
         };
         progress: Record<string, number>;
         failures: (mongoose.FlattenMaps<import("../models/EmailCampaign").IEmailCampaignRecipient> & Required<{
-            _id: mongoose.FlattenMaps<unknown>;
+            _id: mongoose.Types.ObjectId;
         }> & {
             __v: number;
         })[];

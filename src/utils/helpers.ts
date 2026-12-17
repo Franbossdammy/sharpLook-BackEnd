@@ -16,7 +16,7 @@ export const generateReferralCode = (length: number = 8): string => {
   let result = '';
   
   for (let i = 0; i < length; i++) {
-    result += characters.charAt(Math.floor(Math.random() * characters.length));
+    result += characters.charAt(crypto.randomInt(characters.length));
   }
   
   return result;
@@ -26,9 +26,8 @@ export const generateReferralCode = (length: number = 8): string => {
  * Generate verification token
  */
 export const generateVerificationToken = (): string => {
-  // Generate a random 6-digit number (100000 to 999999)
-  const otp = Math.floor(100000 + Math.random() * 900000);
-  return otp.toString();
+  // Secure random 6-digit number (100000 to 999999)
+  return crypto.randomInt(100000, 1000000).toString();
 };
 
 
@@ -187,7 +186,7 @@ export const maskPhone = (phone: string): string => {
  */
 export const generateTransactionRef = (prefix: string = 'TXN'): string => {
   const timestamp = Date.now();
-  const random = Math.floor(Math.random() * 1000000);
+  const random = crypto.randomInt(1000000);
   return `${prefix}-${timestamp}-${random}`;
 };
 
@@ -296,7 +295,7 @@ export const sanitizeFilename = (filename: string): string => {
 export const generateOTP = (length: number = 6): string => {
   let otp = '';
   for (let i = 0; i < length; i++) {
-    otp += Math.floor(Math.random() * 10);
+    otp += crypto.randomInt(10);
   }
   return otp;
 };
